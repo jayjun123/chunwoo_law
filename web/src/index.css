@@ -1,0 +1,50 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer utilities {
+  /* 스크롤은 유지하되 스크롤바만 숨김 */
+  .scrollbar-hidden {
+    -ms-overflow-style: none; /* IE/Edge Legacy */
+    scrollbar-width: none; /* Firefox */
+  }
+  .scrollbar-hidden::-webkit-scrollbar {
+    display: none; /* Chrome/Safari */
+  }
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --bg-page: #f8fafc;
+    --bg-card: #ffffff;
+    --fg: #1e293b;
+    --fg-muted: #64748b;
+    --border: #e2e8f0;
+  }
+
+  .dark {
+    color-scheme: dark;
+    --bg-page: #020617;
+    --bg-card: #0f172a;
+    --fg: #e2e8f0;
+    --fg-muted: #94a3b8;
+    --border: #1e293b;
+  }
+
+  body {
+    margin: 0;
+    font-family:
+      "Pretendard Variable",
+      Pretendard,
+      Inter,
+      system-ui,
+      sans-serif;
+    background-color: var(--bg-page);
+    color: var(--fg);
+  }
+
+  ::selection {
+    background-color: rgb(37 99 235 / 0.2);
+  }
+}
