@@ -1,6 +1,7 @@
 import { AlertTriangle } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { LoadingState } from "@/components/states/LoadingState";
 import { EmptyState } from "@/components/states/EmptyState";
@@ -22,6 +23,10 @@ export interface ResultMainPanelProps {
   selectedId: string | null;
   onSelect: (id: string) => void;
   searchMeta?: SearchMeta;
+  highlightCandidates: string[];
+  highlightSelected: string[];
+  onToggleHighlight: (term: string) => void;
+  onResetHighlight: () => void;
 }
 
 export function ResultMainPanel({
@@ -33,6 +38,10 @@ export function ResultMainPanel({
   selectedId,
   onSelect,
   searchMeta,
+  highlightCandidates,
+  highlightSelected,
+  onToggleHighlight,
+  onResetHighlight,
 }: ResultMainPanelProps) {
   if (status === "loading") {
     return <LoadingState />;
@@ -146,12 +155,49 @@ export function ResultMainPanel({
                     </p>
                   </div>
                   <div className="min-w-[120px] flex-1 rounded-md border border-borderline bg-slate-50 px-2 py-2 dark:border-slate-700 dark:bg-slate-900/80">
-                    <p className="text-[10px] font-semibold uppercase text-slate-600 dark:text-slate-400">
-                      본문 검색어
-                    </p>
-                    <p className="mt-0.5 text-xs font-medium text-slate-800 dark:text-slate-200">
-                      {summary.bodyTerms.join(", ")}
-                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[10px] font-semibold uppercase text-slate-600 dark:text-slate-400">
+                        본문 검색어
+                      </p>
+                      {highlightCandidates.length ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 px-2 text-[10px]"
+                          onClick={onResetHighlight}
+                          title="하이라이트 선택을 기본값으로 되돌리기"
+                        >
+                          초기화
+                        </Button>
+                      ) : null}
+                    </div>
+                    {highlightCandidates.length ? (
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        {highlightCandidates.map((t) => {
+                          const on = highlightSelected.includes(t);
+                          return (
+                            <button
+                              key={t}
+                              type="button"
+                              className={`rounded-full border px-2 py-0.5 text-[11px] transition-colors ${
+                                on
+                                  ? "border-accent bg-blue-50 text-accent dark:border-blue-600 dark:bg-blue-950 dark:text-blue-300"
+                                  : "border-borderline bg-white text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400 dark:hover:bg-slate-800"
+                              }`}
+                              onClick={() => onToggleHighlight(t)}
+                              title={on ? "하이라이트 해제" : "하이라이트 선택"}
+                            >
+                              {t}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="mt-0.5 text-xs font-medium text-slate-800 dark:text-slate-200">
+                        {summary.bodyTerms.join(", ") || "—"}
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>

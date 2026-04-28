@@ -5,7 +5,7 @@ import {
   buildFallbackSummary,
   type LawHit,
 } from "./data/mockLawResults.js";
-import { fetchCurrentLawSearchList } from "./services/nationalLawOpenApi.js";
+import { fetchCurrentLawSearchList, fetchLawDetail } from "./services/nationalLawOpenApi.js";
 
 export type SearchModeUi = "law_title" | "law_body" | "both";
 
@@ -118,9 +118,30 @@ function extractArticleTargetsFromQuery(q: string): string[] {
 }
 
 const NOISE_TERMS = new Set([
-  // 너무 흔해서 결과를 퇴색시키는 단어(요청 반영)
-  "유리",
   // 일반적인 완전 불용어
+  "기준",
+  "규정",
+  "요건",
+  "방법",
+  "대상",
+  "적용",
+  "관련",
+  "등",
+  "및",
+  "수",
+  "때",
+  "경우",
+  "이상",
+  "이하",
+  "초과",
+  "미만",
+  "설치",
+  "표시",
+]);
+
+// 구(phrase)를 만들면 안 되는 단어들(의미가 약해 false-negative를 유발)
+// - "유리"처럼 단독으론 흔하지만 "안전 유리"처럼 붙으면 의미가 생기는 단어는 제외한다.
+const PHRASE_BLOCK_TERMS = new Set([
   "기준",
   "규정",
   "요건",
@@ -159,6 +180,33 @@ function normalizeKoreanToken(raw: string): string {
   s = s.trim();
   if (s.length < 2) return before.trim();
   return s;
+}
+
+function extractPhrasesFromQuery(q: string): string[] {
+  const cleaned = String(q ?? "")
+    .replace(/[^\p{Script=Hangul}0-9\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return [];
+
+  const tokens = cleaned
+    .split(" ")
+    .map((t) => normalizeKoreanToken(t))
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+
+  const phrases: string[] = [];
+  for (let i = 0; i < tokens.length - 1; i += 1) {
+    const a = tokens[i]!;
+    const b = tokens[i + 1]!;
+    // "기준/요건/적용" 같은 불용어가 섞인 구는 오히려 false-negative를 만든다.
+    // 예) "소방관진입창 기준"은 원문에 그대로 없을 가능성이 높음 → 구 필수 매칭 시 0건 발생
+    if (PHRASE_BLOCK_TERMS.has(a) || PHRASE_BLOCK_TERMS.has(b)) continue;
+    const phrase = `${a} ${b}`.trim();
+    if (phrase.length < 4) continue;
+    phrases.push(phrase);
+  }
+  return Array.from(new Set(phrases));
 }
 
 function sanitizeTerms(terms: string[], max: number): string[] {
@@ -272,6 +320,39 @@ function scoreHits(hits: LawHit[], keywords: string[]): LawHit[] {
     .sort((a, b) => b.relevance - a.relevance);
 }
 
+function normalizeForLooseMatch(s: string): string {
+  return String(s ?? "").replace(/\s+/g, "").trim();
+}
+
+function anyTermMatches(text: string, terms: string[]): boolean {
+  const t = normalizeForLooseMatch(text);
+  if (!t) return false;
+  for (const term of terms) {
+    const q = normalizeForLooseMatch(term);
+    if (!q || q.length < 2) continue;
+    if (t.includes(q)) return true;
+  }
+  return false;
+}
+
+async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, idx: number) => Promise<R>,
+): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.max(1, limit) }, async () => {
+    while (cursor < items.length) {
+      const i = cursor;
+      cursor += 1;
+      out[i] = await fn(items[i]!, i);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
 export async function handleSearch(
   body: SearchBody,
   env: {
@@ -333,7 +414,22 @@ export async function handleSearch(
 
   // 과다/노이즈 검색어 제거 (검색 품질 유지)
   titleTerms = sanitizeTerms(titleTerms, 8);
-  bodyTerms = sanitizeTerms(bodyTerms, 14);
+  // 사용자가 입력한 구(예: “안전 유리”, “접합 유리”)를 우선 포함
+  const phraseTerms = extractPhrasesFromQuery(q);
+  bodyTerms = sanitizeTerms([...phraseTerms, ...bodyTerms], 14);
+
+  // 구(phrase)가 있으면, 구를 구성하는 단일 토큰(예: "안전", "접합")은 제거한다.
+  // - "안전 유리" 검색에서 실제로는 "안전"만 흔히 매칭되어 엉뚱한 결과가 뜨는 문제 방지
+  if (phraseTerms.length) {
+    const parts = new Set(
+      phraseTerms
+        .flatMap((p) => p.split(/\s+/).map((x) => x.trim()))
+        .filter((x) => x.length >= 2),
+    );
+    bodyTerms = bodyTerms.filter((t) => !parts.has(t));
+    // phrase 자체가 제거되지 않도록 보장
+    bodyTerms = sanitizeTerms([...phraseTerms, ...bodyTerms], 14);
+  }
 
   const keywords = [...titleTerms, ...bodyTerms];
 
@@ -434,6 +530,70 @@ export async function handleSearch(
     afterFilter,
     filterCount: filters.length,
   });
+
+  // 본문검색의 "실제 일치"가 0개인 결과(하이라이트도 0개인 케이스)를 제거
+  // - 목록 API 점수만 높고 원문에는 단어가 없는 시행령/규칙 등이 잔뜩 뜨는 문제 방지
+  const shouldValidateDetailMatch =
+    Boolean(oc) &&
+    lawListSource === "national_law_api" &&
+    mode !== "law_title" &&
+    bodyTerms.length > 0;
+
+  if (shouldValidateDetailMatch) {
+    const candidates = list.filter((h) => h.id.startsWith("nlapi-"));
+    // 비용/속도 제한: 상위 후보부터 단계적으로 확장 검증 (false negative 감소)
+    const BATCH = 10;
+    const MAX_VALIDATE = 25;
+
+    try {
+      // phrase가 있으면 phrase를 "필수"로 보고 싶지만,
+      // 불용어가 섞인 구는 만들지 않도록 위에서 필터링했으므로 그대로 사용한다.
+      const mustMatchTerms = phraseTerms.length ? phraseTerms : bodyTerms;
+
+      const okIds = new Set<string>();
+      const checkedIds = new Set<string>();
+
+      const validateOne = async (h: LawHit) => {
+        checkedIds.add(h.id);
+        const lawId = h.id.slice("nlapi-".length).trim();
+        if (!/^\d+$/.test(lawId)) return { hit: h, ok: false };
+        const detail = await fetchLawDetail({ oc: oc!, lawId });
+        const hay =
+          detail.articles
+            .map((a) => `${a.label} ${a.title ?? ""} ${a.body}`)
+            .join("\n") || detail.contentText;
+        const ok = anyTermMatches(hay, mustMatchTerms);
+        if (ok) okIds.add(h.id);
+        return { hit: h, ok };
+      };
+
+      for (let start = 0; start < Math.min(MAX_VALIDATE, candidates.length); start += BATCH) {
+        const batch = candidates.slice(start, start + BATCH);
+        await mapLimit(batch, 3, async (h) => validateOne(h));
+        // 하나라도 찾았으면 더 넓게는 안 보고 종료 (빠르게 응답)
+        if (okIds.size > 0) break;
+      }
+
+      // 검증된 것 중 OK만 남김(=하이라이트 0개는 왼쪽에 표시하지 않음)
+      const filtered = list.filter((h) => okIds.has(h.id));
+
+      // 검증한 후보에서 일치가 하나도 없으면 "검색 안 됨"으로 처리
+      if (filtered.length === 0) {
+        list = [];
+        hintForUser =
+          hintForUser ||
+          "본문에서 검색어가 직접 일치하는 조문을 찾지 못했습니다. 키워드를 바꾸거나(동의어/다른 표현), 검색 방식을 '통합 검색'으로 바꿔 보세요.";
+      } else {
+        list = filtered;
+      }
+    } catch (e) {
+      // 상세 검증은 품질 개선용이므로 실패해도 목록은 유지
+      const msg = e instanceof Error ? e.message : "detail_validate_failed";
+      hintForUser =
+        hintForUser ||
+        `본문 일치 검증 중 오류가 발생해 목록 결과만 표시합니다. (${truncateForHint(msg)})`;
+    }
+  }
 
   if (!oc && !hintForUser && list.length && lawListSource === "mock") {
     hintForUser =

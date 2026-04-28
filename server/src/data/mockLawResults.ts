@@ -109,8 +109,7 @@ export function buildFallbackSummary(query: string): {
       "건축물의 피난·방화구조 등의 기준에 관한 규칙",
       "화재예방",
     );
-    // "유리"처럼 너무 흔한 단어는 검색어 품질을 떨어뜨려 기본 키워드에서 제외
-    bodyTerms.push("소방관진입창", "소방관 진입창", "진입창", "기준", "규격");
+    bodyTerms.push("소방관진입창", "소방관 진입창", "진입창", "유리", "기준", "규격");
   } else if (hasSafety) {
     titleTerms.push("산업안전보건법", "산업안전보건법 시행령");
     if (hasFallNet) {
@@ -125,7 +124,7 @@ export function buildFallbackSummary(query: string): {
         "요건",
       );
     } else {
-      bodyTerms.push("안전관리자", "배치", "고소 작업");
+      bodyTerms.push("유리", "안전관리자", "배치", "고소 작업");
     }
   } else {
     // 일반적인 경우: 질문에서 의미 토큰을 뽑아 bodyTerms에 담아줌

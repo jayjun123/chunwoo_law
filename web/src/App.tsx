@@ -27,6 +27,7 @@ export default function App() {
   const [results, setResults] = useState<LawSearchResult[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [searchMeta, setSearchMeta] = useState<SearchMeta | undefined>();
+  const [highlightDisabled, setHighlightDisabled] = useState<string[]>([]);
 
   const { recent, push } = useRecentQueries();
 
@@ -35,10 +36,9 @@ export default function App() {
     [results, selectedId],
   );
 
-  const highlightTerms = useMemo(() => {
+  const highlightCandidates = useMemo(() => {
     // 원문에서 “딱 필요한 정보”를 강조하려면 본문 검색어를 우선 적용
     const stop = new Set([
-      "유리",
       "기준",
       "규정",
       "요건",
@@ -62,6 +62,28 @@ export default function App() {
       .slice(0, 24);
     return Array.from(new Set(terms));
   }, [summary?.bodyTerms]);
+
+  const effectiveHighlightTerms = useMemo(() => {
+    if (!highlightCandidates.length) return [];
+    if (!highlightDisabled.length) return highlightCandidates;
+    const off = new Set(highlightDisabled.map((x) => x.trim()).filter(Boolean));
+    return highlightCandidates.filter((t) => !off.has(t));
+  }, [highlightCandidates, highlightDisabled]);
+
+  const toggleHighlightTerm = useCallback((term: string) => {
+    const t = term.trim();
+    if (!t) return;
+    setHighlightDisabled((prev) => {
+      const set = new Set(prev);
+      if (set.has(t)) set.delete(t); // 다시 켜기
+      else set.add(t); // 끄기
+      return Array.from(set);
+    });
+  }, []);
+
+  const resetHighlightsToDefault = useCallback(() => {
+    setHighlightDisabled([]);
+  }, []);
 
   const toggleFilter = useCallback((f: LawTypeFilter) => {
     setFilters((prev) =>
@@ -98,6 +120,8 @@ export default function App() {
       setSelectedId(list[0]?.id ?? null);
       setSearchMeta(meta);
       setStatus(list.length === 0 ? "empty" : "success");
+      // 새 검색이면 하이라이트 선택 초기화(기본: 후보 전체)
+      setHighlightDisabled([]);
       // 검색이 안 된(0건) 질의는 최근 검색어에 넣지 않음
       if (list.length > 0) push(q);
     } catch (e) {
@@ -148,13 +172,17 @@ export default function App() {
               selectedId={selectedId}
               onSelect={setSelectedId}
               searchMeta={searchMeta}
+              highlightCandidates={highlightCandidates}
+              highlightSelected={effectiveHighlightTerms}
+              onToggleHighlight={toggleHighlightTerm}
+              onResetHighlight={resetHighlightsToDefault}
             />
           </section>
 
           <aside className="order-3 flex min-h-0 min-w-0 flex-col lg:order-none lg:h-full lg:overflow-hidden">
             <ResultDetailPanel
               item={selected}
-              highlightTerms={highlightTerms}
+              highlightTerms={effectiveHighlightTerms}
               articleTargets={summary?.articleTargets ?? []}
             />
           </aside>
